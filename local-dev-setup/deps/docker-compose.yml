@@ -1,0 +1,50 @@
+# Compose project name (shown by `docker compose ls`) — not the parent folder name.
+name: keycloak-local
+
+services:
+
+  postgres:
+    image: postgres:16-bookworm
+    container_name: keycloak_local_postgres
+    ports:
+      - "5456:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: mosip123
+      POSTGRES_DB: keycloak
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # Stock 26.8.3 image. `start` (not --optimized) builds on boot so the mounted
+  # provider jar, theme, KC_DB, and /auth path are picked up.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.3
+    container_name: keycloak_local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      # Host 8180: pre-registration mock-smtp already binds 8080.
+      - "8180:8080"
+    environment:
+      KC_DB: postgres
+      KC_DB_URL_HOST: postgres
+      KC_DB_URL_PORT: "5432"
+      KC_DB_URL_DATABASE: keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: mosip123
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME_STRICT: "false"
+      KC_PROXY_HEADERS: xforwarded
+      JAVA_OPTS_APPEND: "-Xms256m -Xmx1024m"
+    volumes:
+      - ../../keycloak-providers/target/mosip-keycloak-providers.jar:/opt/keycloak/providers/mosip-keycloak-providers.jar:ro
+      - ../../keycloak-quarkus/theme/mosip:/opt/keycloak/themes/mosip:ro
+    command: ["start", "--http-enabled=true", "--hostname-strict=false"]

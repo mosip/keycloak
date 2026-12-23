@@ -1,0 +1,23 @@
+/* MOSIP colors on the Keycloak 26 account console (parent=keycloak.v3).
+   The 16 PatternFly v1 account CSS cannot run here. */
+.pf-v5-c-button.pf-m-primary,
+.pf-c-button.pf-m-primary {
+    background-color: rgba(230, 58, 116, 1) !important;
+    border-color: rgba(230, 58, 116, 1) !important;
+}
+
+.pf-v5-c-brand,
+.pf-c-brand,
+.pf-v5-c-masthead__brand,
+.pf-c-page__header-brand {
+    width: 140px;
+    min-height: 36px;
+    background: url("../img/mosiplogo.png") no-repeat center / contain;
+}
+
+.pf-v5-c-brand img,
+.pf-c-brand img,
+.pf-v5-c-masthead__brand img,
+.pf-c-page__header-brand img {
+    opacity: 0;
+}

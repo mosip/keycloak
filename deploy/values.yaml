@@ -1,16 +1,13 @@
-# Refrain from fixing docker tags. Instead use the appropriate chart version, while helm install
-# Latest Helm chart of Bitnami uses Keycloak 18+ 
+# Chart mosip/keycloak 7.1.18 still installs the StatefulSet, Secret, and Postgres.
+# The container is Keycloak 26 (mosip-keycloak-26), so WildFly KEYCLOAK_EXTRA_ARGS
+# are not set. token-exchange and admin-fine-grained-authz are enabled in that image.
+# upload_scripts is not a Quarkus feature.
 
 service:
   type: ClusterIP
 
 auth:
   adminUser: admin
-
-extraEnvVars:
-  - name: KEYCLOAK_EXTRA_ARGS
-    value: "-Dkeycloak.profile.feature.upload_scripts=enabled -Dkeycloak.profile.feature.token_exchange=enabled -Dkeycloak.profile.feature.admin_fine_grained_authz=enabled"
-    #value: "-Dkeycloak.profile.feature.upload_scripts=enabled -Dkeycloak.import=/config/realm-mosip.json"
 
 ## Disable ingress as we use Istio
 ingress:
@@ -23,9 +20,44 @@ proxyAddressForwarding: true
 
 replicaCount: 1
 
-# Enable if replicaCount > 1
+# Chart JGroups settings are for the Bitnami 16 image. Keycloak 26 does not read them.
 serviceDiscovery:
+  enabled: false
+
+# Official Keycloak image user is uid 1000. The chart default of 1001 cannot write its data dir.
+podSecurityContext:
   enabled: true
+  fsGroup: 1000
+
+containerSecurityContext:
+  enabled: true
+  runAsUser: 1000
+  runAsNonRoot: true
+
+# /auth/ and /auth/realms/master are appended by the chart. Give a cold start time to open them.
+startupProbe:
+  enabled: true
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 30
+  successThreshold: 1
+
+livenessProbe:
+  enabled: true
+  initialDelaySeconds: 0
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+  successThreshold: 1
+
+readinessProbe:
+  enabled: true
+  initialDelaySeconds: 0
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3
+  successThreshold: 1
 
 resources:
   limits: {}

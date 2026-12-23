@@ -1,0 +1,29 @@
+/* MOSIP colors on the Keycloak 26 admin console (parent=keycloak.v2).
+   The 16 AngularJS admin CSS cannot run here. */
+.pf-v5-c-button.pf-m-primary,
+.pf-c-button.pf-m-primary {
+    background-color: rgba(230, 58, 116, 1) !important;
+    border-color: rgba(230, 58, 116, 1) !important;
+}
+
+.pf-v5-c-nav__link.pf-m-current,
+.pf-c-nav__link.pf-m-current {
+    color: #ff2199;
+}
+
+.pf-v5-c-brand,
+.pf-c-brand,
+.pf-v5-c-masthead__brand,
+.pf-c-page__header-brand {
+    width: 140px;
+    min-height: 36px;
+    background: url("../img/mosiplogo.png") no-repeat center / contain;
+}
+
+.pf-v5-c-brand img,
+.pf-c-brand img,
+.pf-v5-c-masthead__brand img,
+.pf-c-page__header-brand img,
+img.keycloak__pageheader_brand {
+    opacity: 0;
+}

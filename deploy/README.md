@@ -11,7 +11,7 @@ An organisation may use any OAuth 2.0 compliant Identity Access Management (IAM)
 The `install.sh` script here assumes that configmap `global` is already there in the default namespace. 
 
 ## Install
-* Use the `install.sh` provided in this directory. This will install Keycloak as bitnami helm chart. 
+* Use the `install.sh` provided in this directory. This installs chart `mosip/keycloak` 7.1.18 with the Keycloak 26 image `mosipqa/mosip-keycloak-26:develop`. Context path stays `/auth`. 
 * To further configure `values.yaml` and for any other info, refer [here](https://github.com/bitnami/charts/tree/master/bitnami/keycloak). 
 ```
 $ ./install.sh <kubeconfig file for this cluster>
@@ -68,7 +68,7 @@ $ ./get_pwd.sh <kubeconfig file for this cluster>
 ```
 
 ## Keycloak docker version
-TODO: The keycloak docker version in `values.yaml` is an older version as the version 12.04 (latest bitnami) was crashing for `userinfo` request for client (like mosip-prereg-client). Watch latest bitnami release and upgrade 13+ version when available.
+`install.sh` keeps chart `mosip/keycloak` **7.1.18** and sets the image to `mosipqa/mosip-keycloak-26:develop` (Keycloak 26.8.3). The chart still creates the StatefulSet, the `keycloak` Secret, and the `keycloak-env-vars` ConfigMap. The 16.1.1 image is not installed.
 
 ## Keycloak Init
 To populate base data of MOSIP, run Keycloak Init job:
@@ -99,45 +99,17 @@ TODO: Automate this as part of keycloak-init
 
 ## EXPORT 
 
-### Export from Jboss keycloak 9.0.0
-
-* Copy `export.sh` to the console machine of the specific environment and run the `export.sh`. <br>
-  Make sure the console has Kubernetes cluster access.
-  ```sh
-  ./export.sh
-  ```
-  ```
-  Provide kubernetes cluster config file path : <k8s-cluster-config-file>
-  Provide keycloak namespace ( Default namespace: default ) : <namespace-of-keycloak>
-  Provide directory location for export files ( Default Location: current directory ) : <path-to-export-keycloak-files>
-  Created Export Directory : <path-to-export-keycloak-files>
-  Provide "No of users per file" ( Default: 1000, Recommended value: total number of users ) : <total-no-of-keycloak-users>
-  ```
-* Press `ctrl+c` once after `Export finished successfully` displayed.
-  ```
-  18:07:06,903 INFO  [org.keycloak.services] (ServerService Thread Pool -- 62) KC-SERVICES0035: Export finished successfully
-  ```
-* Copy exports files from console machine to your local.
-
-### Export from Bitnami keycloak ( Helm/chart Version: 7.1.18 )
-* Set the `KEYCLOAK_EXTRA_ARGS` as an environmental variable in "keycloak" statefulSets to export realm & its users.
-* Set the value for `-Dkeycloak.migration.usersPerFile` ( Recommended value: total number of users ) to the below environmental variable value.
-  ```
-  name: KEYCLOAK_EXTRA_ARGS
-  value: '-Dkeycloak.profile.feature.upload_scripts=enabled -Dkeycloak.migration.action=export -Dkeycloak.migration.provider=dir -Dkeycloak.migration.realmName=mosip -Dkeycloak.migration.usersExportStrategy=DIFFERENT_FILES -Dkeycloak.migration.usersPerFile=<TOTAL-NUMBER-OF-USERS> -Dkeycloak.migration.file=/'
-  ```
-* Wait till the application is up and running.
-* Keycloak will be exported to location `/opt/bitnami/keycloak/standalone/keycloak-export/`.
-* Copy the `keycloak-export` directory from the above location to your local via the `kubectl cp` command.
+### Export from Keycloak 26 (chart 7.1.18, image mosip-keycloak-26)
+The 26 image does not read `KEYCLOAK_EXTRA_ARGS` or write `/opt/bitnami/keycloak/standalone/keycloak-export/`. Export the `mosip` realm from a running pod with `/opt/keycloak/bin/kc.sh export`, then copy the directory out with `kubectl cp`.
 
 ## IMPORT
 
-### Import to Bitnami Keycloak ( Helm chart version: 7.1.18 )
-* If already existing keycloak is running, set the environmental variable `KEYCLOAK_EXTRA_ARGS=-Dkeycloak.profile.feature.upload_scripts=enabled` to enable the import feature.
-* Run `install.sh` to deploy keycloak with the import feature enabled.
+### Import to Keycloak 26 ( Helm chart version: 7.1.18 )
+* Run `install.sh` to deploy Keycloak 26.
   ```sh
   ./install.sh
   ```
+* `upload_scripts` is not part of this server. Import the realm and users from the admin console, or run `keycloak-init`.
 
 ### Import Realm via Keycloak UI
 * Login to keycloak Admin console, Navigate `Master` realm and Click on `Add Realm`.

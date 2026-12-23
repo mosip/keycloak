@@ -222,7 +222,7 @@ function installing_keycloak() {
 
   echo Installing
   helm -n $NS install $SERVICE_NAME mosip/keycloak --version "7.1.18" \
-    --set image.repository=mosipqa/mosip-artemis-keycloak \
+    --set image.repository=mosipqa/mosip-keycloak-26 \
     --set image.tag=develop \
     --set image.pullPolicy=Always \
     --set postgresql.image.repository="mosipid/postgresql" \
