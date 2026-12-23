@@ -220,14 +220,30 @@ def ensure_session_state(base, tok):
 def ensure_user_profile(base, tok):
     status, body = admin(base, tok, "GET", "realms/mosip/users/profile", timeout=60)
     profile = json.loads(body)
-    names = {a.get("name") for a in (profile.get("attributes") or []) if isinstance(a, dict)}
+    names = set()
+    for attr in profile.get("attributes") or []:
+        if not isinstance(attr, dict) or not attr.get("name"):
+            continue
+        names.add(attr["name"])
+        if attr["name"] in PARTNER_ATTRS:
+            perms = attr.setdefault("permissions", {})
+            view = list(perms.get("view") or [])
+            if "admin" not in view:
+                view.append("admin")
+            if "user" not in view:
+                view.append("user")
+            perms["view"] = view
+            perms["edit"] = ["admin"]
+        if attr["name"] == "partnerType":
+            attr.setdefault("annotations", {})["inputType"] = "select"
+            attr.setdefault("validations", {})["options"] = {"options": list(PARTNER_TYPES)}
     for name in PARTNER_ATTRS:
         if name in names:
             continue
         entry = {
             "name": name,
             "displayName": "${profile.attributes.%s}" % name,
-            "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]},
+            "permissions": {"view": ["admin", "user"], "edit": ["admin"]},
             "multivalued": False,
         }
         if name == "partnerType":

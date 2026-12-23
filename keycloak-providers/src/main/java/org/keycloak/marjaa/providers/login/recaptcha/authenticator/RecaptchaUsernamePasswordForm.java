@@ -19,40 +19,98 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
- * Username and password form that also checks a Google reCAPTCHA response.
+ * Username and password form that also verifies a Google reCAPTCHA token.
  *
- * <p>Provider id {@code recaptcha-u-p-form}, created by
- * {@link RecaptchaUsernamePasswordFormFactory}. The authenticator config uses
- * the same keys as the old {@code recaptcha-login.jar}:
- * {@code site.key}, {@code secret}, and {@code useRecaptchaNet}.
+ * <p>Created by {@link RecaptchaUsernamePasswordFormFactory} (SPI id
+ * {@code recaptcha-u-p-form}). Authenticator config keys match the old
+ * {@code recaptcha-login.jar}: {@link RecaptchaUsernamePasswordFormFactory#SITE_KEY},
+ * {@link RecaptchaUsernamePasswordFormFactory#SECRET}, and
+ * {@link RecaptchaUsernamePasswordFormFactory#USE_RECAPTCHA_NET}.
  *
- * <p>The login theme reads form attributes {@code recaptchaRequired} and
+ * <p>The MOSIP login theme reads form attributes {@code recaptchaRequired} and
  * {@code recaptchaSiteKey}, and loads {@code https://www.google.com/recaptcha/api.js}
- * (or {@code recaptcha.net} when configured). Verification posts
+ * (or {@code recaptcha.net}). {@link #verify(AuthenticationFlowContext)} POSTs
  * {@code secret}, {@code response}, and {@code remoteip} to
- * {@code /recaptcha/api/siteverify}. Password validation runs only after
- * Google reports {@code success}.
+ * {@code /recaptcha/api/siteverify}. {@link UsernamePasswordForm#action} runs
+ * only after Google returns {@code success}.
+ *
+ * <p>This authenticator is used on the <strong>init</strong> browser flow
+ * {@code Browser With Recaptcha}. An imported 16 default {@code browser} flow
+ * typically has no login captcha.
  */
 public class RecaptchaUsernamePasswordForm extends UsernamePasswordForm {
 
     /**
+     * Posted form field that holds the Google widget token.
+     */
+    private static final String FIELD_G_RECAPTCHA_RESPONSE = "g-recaptcha-response";
+
+    /**
+     * Message key when {@code site.key} or {@code secret} is blank.
+     */
+    private static final String MSG_NOT_CONFIGURED = "recaptchaNotConfigured";
+
+    /**
+     * Message key when siteverify fails or the token is missing.
+     */
+    private static final String MSG_FAILED = "recaptchaFailed";
+
+    /**
+     * Login-form attribute: {@code true} when the widget should render.
+     */
+    private static final String ATTR_REQUIRED = "recaptchaRequired";
+
+    /**
+     * Login-form attribute: public site key passed to the widget.
+     */
+    private static final String ATTR_SITE_KEY = "recaptchaSiteKey";
+
+    /**
+     * Host used when {@link RecaptchaUsernamePasswordFormFactory#USE_RECAPTCHA_NET}
+     * is not {@code true}.
+     */
+    private static final String HOST_GOOGLE = "google.com";
+
+    /**
+     * Host used when {@link RecaptchaUsernamePasswordFormFactory#USE_RECAPTCHA_NET}
+     * is the string {@code true}.
+     */
+    private static final String HOST_RECAPTCHA_NET = "recaptcha.net";
+
+    /**
+     * {@code hl} query value when locale resolution fails (user unknown yet).
+     */
+    private static final String LANG_FALLBACK = "en";
+
+    /**
+     * Keycloak constructs this via {@link RecaptchaUsernamePasswordFormFactory#create}.
+     * Config is read from the execution on each request.
+     */
+    public RecaptchaUsernamePasswordForm() {
+    }
+
+    /**
      * Verifies the captcha token, then delegates to the username-password form.
      *
-     * <p>On failure the challenge uses error {@code recaptchaNotConfigured}
-     * when {@code site.key} or {@code secret} is blank, and
-     * {@code recaptchaFailed} otherwise. The field name is
-     * {@code g-recaptcha-response}. The failure code is
-     * {@link AuthenticationFlowError#INVALID_CREDENTIALS}, matching the old provider.
+     * <p>On failure the challenge uses {@link #MSG_NOT_CONFIGURED} when site key
+     * or secret is blank, otherwise {@link #MSG_FAILED}. The field is
+     * {@link #FIELD_G_RECAPTCHA_RESPONSE}. The flow error is
+     * {@link AuthenticationFlowError#INVALID_CREDENTIALS}, matching the 16 provider.
      *
      * @param context current browser authentication context
      */
     @Override
     public void action(AuthenticationFlowContext context) {
         if (!verify(context)) {
-            String siteKey = config(context, "site.key");
-            String secret = config(context, "secret");
-            String error = siteKey.isBlank() || secret.isBlank() ? "recaptchaNotConfigured" : "recaptchaFailed";
-            context.failureChallenge(AuthenticationFlowError.INVALID_CREDENTIALS, challenge(context, error, "g-recaptcha-response"));
+            /** Public site key from execution config; blank means init placeholders were never replaced. */
+            String siteKey = config(context, RecaptchaUsernamePasswordFormFactory.SITE_KEY);
+            /** Private Google secret from execution config. */
+            String secret = config(context, RecaptchaUsernamePasswordFormFactory.SECRET);
+            /** Theme message key for the challenge. */
+            String error = siteKey.isBlank() || secret.isBlank() ? MSG_NOT_CONFIGURED : MSG_FAILED;
+            context.failureChallenge(
+                    AuthenticationFlowError.INVALID_CREDENTIALS,
+                    challenge(context, error, FIELD_G_RECAPTCHA_RESPONSE));
             return;
         }
         super.action(context);
@@ -67,6 +125,7 @@ public class RecaptchaUsernamePasswordForm extends UsernamePasswordForm {
      */
     @Override
     protected Response challenge(AuthenticationFlowContext context, MultivaluedMap<String, String> formData) {
+        /** Freemarker login form builder for this request. */
         LoginFormsProvider forms = context.form();
         if (formData != null && !formData.isEmpty()) {
             forms.setFormData(formData);
@@ -85,6 +144,7 @@ public class RecaptchaUsernamePasswordForm extends UsernamePasswordForm {
      */
     @Override
     protected Response challenge(AuthenticationFlowContext context, String error, String field) {
+        /** Freemarker login form builder for this request. */
         LoginFormsProvider forms = context.form();
         if (error != null) {
             if (field == null) {
@@ -100,58 +160,66 @@ public class RecaptchaUsernamePasswordForm extends UsernamePasswordForm {
     /**
      * Puts the captcha site key and script on the login form.
      *
-     * <p>Sets the form error {@code recaptchaNotConfigured} and returns
-     * without the widget when {@code site.key} or {@code secret} is blank.
-     * Otherwise sets {@code recaptchaRequired} and {@code recaptchaSiteKey},
-     * and adds the reCAPTCHA script for {@link #host(AuthenticationFlowContext)}
-     * and {@link #language(AuthenticationFlowContext)}.
+     * <p>Sets {@link #MSG_NOT_CONFIGURED} and skips the widget when site key or
+     * secret is blank. Otherwise sets {@link #ATTR_REQUIRED} and
+     * {@link #ATTR_SITE_KEY}, and adds the reCAPTCHA script for
+     * {@link #host(AuthenticationFlowContext)} and
+     * {@link #language(AuthenticationFlowContext)}.
      *
      * @param context current authentication context
      * @param forms login form being built
      */
     private void attach(AuthenticationFlowContext context, LoginFormsProvider forms) {
-        String siteKey = config(context, "site.key");
-        String secret = config(context, "secret");
+        /** Public site key rendered into the widget. */
+        String siteKey = config(context, RecaptchaUsernamePasswordFormFactory.SITE_KEY);
+        /** Secret required before showing the widget (must exist even though it is not shown). */
+        String secret = config(context, RecaptchaUsernamePasswordFormFactory.SECRET);
         if (siteKey.isBlank() || secret.isBlank()) {
-            forms.setError("recaptchaNotConfigured");
+            forms.setError(MSG_NOT_CONFIGURED);
             return;
         }
-        forms.setAttribute("recaptchaRequired", Boolean.TRUE);
-        forms.setAttribute("recaptchaSiteKey", siteKey);
+        forms.setAttribute(ATTR_REQUIRED, Boolean.TRUE);
+        forms.setAttribute(ATTR_SITE_KEY, siteKey);
         forms.addScript("https://www." + host(context) + "/recaptcha/api.js?hl=" + language(context));
     }
 
     /**
      * Calls the reCAPTCHA siteverify endpoint with the posted token.
      *
-     * <p>Returns {@code false} when {@code secret} or {@code g-recaptcha-response}
+     * <p>Returns {@code false} when secret or {@link #FIELD_G_RECAPTCHA_RESPONSE}
      * is missing, when the HTTP call fails, or when the JSON body does not
-     * contain {@code success=true}. The request body is
-     * {@code secret}, {@code response}, and {@code remoteip} when the client
-     * address is present.
+     * contain {@code success=true}. The body is {@code secret}, {@code response},
+     * and {@code remoteip} when the client address is present.
      *
      * @param context current authentication context
      * @return {@code true} only when Google accepts the token
      */
     private boolean verify(AuthenticationFlowContext context) {
-        String secret = config(context, "secret");
-        String captcha = context.getHttpRequest().getDecodedFormParameters().getFirst("g-recaptcha-response");
+        /** Google secret from execution config. */
+        String secret = config(context, RecaptchaUsernamePasswordFormFactory.SECRET);
+        /** Token from the browser widget; {@code null} if the field was not posted. */
+        String captcha = context.getHttpRequest().getDecodedFormParameters().getFirst(FIELD_G_RECAPTCHA_RESPONSE);
         if (secret.isBlank() || captcha == null || captcha.isBlank()) {
             return false;
         }
         try {
+            /** {@code application/x-www-form-urlencoded} body for siteverify. */
             String body = "secret=" + url(secret) + "&response=" + url(captcha);
+            /** Client IP Keycloak saw; omitted from the body when blank. */
             String remote = context.getConnection().getRemoteAddr();
             if (remote != null && !remote.isBlank()) {
                 body = body + "&remoteip=" + url(remote);
             }
+            /** POST to Google (or recaptcha.net) siteverify. */
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create("https://www." + host(context) + "/recaptcha/api/siteverify"))
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
+            /** Raw JSON body from Google; parsed for the {@code success} flag only. */
             HttpResponse<String> response = HttpClient.newHttpClient()
                     .send(request, HttpResponse.BodyHandlers.ofString());
+            /** Parsed siteverify JSON; {@code success} must be JSON {@code true}. */
             Map<?, ?> parsed = JsonSerialization.readValue(response.body(), Map.class);
             return Boolean.TRUE.equals(parsed.get("success"));
         } catch (Exception ex) {
@@ -163,18 +231,20 @@ public class RecaptchaUsernamePasswordForm extends UsernamePasswordForm {
      * Chooses the reCAPTCHA host from the authenticator config.
      *
      * @param context current authentication context
-     * @return {@code recaptcha.net} when {@code useRecaptchaNet} is the string
-     *         {@code true}; otherwise {@code google.com}
+     * @return {@link #HOST_RECAPTCHA_NET} when {@code useRecaptchaNet} is the
+     *         string {@code true}; otherwise {@link #HOST_GOOGLE}
      */
     private static String host(AuthenticationFlowContext context) {
-        return "true".equals(config(context, "useRecaptchaNet")) ? "recaptcha.net" : "google.com";
+        return "true".equals(config(context, RecaptchaUsernamePasswordFormFactory.USE_RECAPTCHA_NET))
+                ? HOST_RECAPTCHA_NET
+                : HOST_GOOGLE;
     }
 
     /**
      * Language tag passed to the reCAPTCHA script as {@code hl}.
      *
      * <p>Uses the locale resolved for the current user. Falls back to
-     * {@code en} when the user is not known yet or locale resolution throws.
+     * {@link #LANG_FALLBACK} when the user is not known yet or resolution throws.
      *
      * @param context current authentication context
      * @return a BCP 47 language tag
@@ -183,22 +253,27 @@ public class RecaptchaUsernamePasswordForm extends UsernamePasswordForm {
         try {
             return context.getSession().getContext().resolveLocale(context.getUser()).toLanguageTag();
         } catch (Exception ex) {
-            return "en";
+            return LANG_FALLBACK;
         }
     }
 
     /**
-     * Reads one authenticator-config value.
+     * Reads one authenticator-config value from the execution.
      *
      * @param context current authentication context
-     * @param key config key, one of {@code site.key}, {@code secret}, {@code useRecaptchaNet}
-     * @return the stored value, or {@code ""} when the execution has no config or the key is absent
+     * @param key config key ({@link RecaptchaUsernamePasswordFormFactory#SITE_KEY},
+     *            {@link RecaptchaUsernamePasswordFormFactory#SECRET}, or
+     *            {@link RecaptchaUsernamePasswordFormFactory#USE_RECAPTCHA_NET})
+     * @return the stored value, or {@code ""} when the execution has no config
+     *         or the key is absent
      */
     private static String config(AuthenticationFlowContext context, String key) {
+        /** Execution config model; {@code null} when the flow has no config alias. */
         AuthenticatorConfigModel model = context.getAuthenticatorConfig();
         if (model == null || model.getConfig() == null) {
             return "";
         }
+        /** Raw map value; {@code null} when the key was never set. */
         String value = model.getConfig().get(key);
         return value == null ? "" : value;
     }
@@ -207,7 +282,7 @@ public class RecaptchaUsernamePasswordForm extends UsernamePasswordForm {
      * Encodes a siteverify form field with UTF-8.
      *
      * @param value raw secret, captcha token, or client address
-     * @return the application/x-www-form-urlencoded value
+     * @return the {@code application/x-www-form-urlencoded} value
      */
     private static String url(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);

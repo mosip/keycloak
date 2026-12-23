@@ -227,6 +227,8 @@ function installing_keycloak() {
     --set image.pullPolicy=Always \
     --set postgresql.image.repository="mosipid/postgresql" \
     --set postgresql.image.tag="14.2.0-debian-10-r70" \
+    --set extraEnvVars[0].name=KEYCLOAK_HOSTNAME \
+    --set extraEnvVars[0].value="$current_host" \
     $HELM_DB_FLAGS \
     -f values.yaml --wait
 

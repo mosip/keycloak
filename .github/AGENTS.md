@@ -1,16 +1,14 @@
 # .github/
 
-Parent: `../AGENTS.md`. Workflows call reusable `mosip/kattu` workflows. No test covers themes or Dockerfiles.
+Parent: `../AGENTS.md`. kattu workflows. No theme/Dockerfile tests. Branch `develop`. `git commit -s`.
 
 ```text
 .github/
-├── keys/                              # MOSIP GPG material for release tooling; do not print or replace
+├── keys/                            # GPG; do not print
 └── workflows/
-    ├── push-trigger.yml               # build/push init and mosip-keycloak-26; master, develop, 1.*, release*, MOSIP*, PRs
-    ├── chart-lint-publish.yml         # helm/** lint; publish mosip-helm gh-pages on release or dispatch
-    ├── verify-keycloak-init.yml       # helm/keycloak-init/** → verify values.yaml
-    ├── tag.yml                        # repo tagging / release
-    └── use-pr-linker.yml              # link PR to issues
+    ├── push-trigger.yml             # build keycloak-init + mosip-keycloak-26
+    ├── chart-lint-publish.yml       # helm/**
+    ├── verify-keycloak-init.yml     # helm/keycloak-init/**
+    ├── tag.yml
+    └── use-pr-linker.yml
 ```
-
-New work branches from `develop`. `git commit -s`.

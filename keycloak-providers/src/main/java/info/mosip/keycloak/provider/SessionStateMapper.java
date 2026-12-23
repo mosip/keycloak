@@ -15,47 +15,67 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Writes the user-session id into the {@code session_state} claim.
+ * OIDC protocol mapper that writes the user-session id into {@code session_state}.
  *
- * <p>Provider id {@code oidc-session-state-mapper}. Keycloak 26 stopped
- * emitting {@code session_state}. MOSIP clients still read that claim from
- * the access token, the ID token, and the userinfo response, so init creates
- * a client scope of the same name and assigns this mapper on Keycloak 17 and
- * later. The claim value is {@link UserSessionModel#getId()}.
+ * <p>Provider id {@link #PROVIDER_ID} ({@code oidc-session-state-mapper}).
+ * Keycloak 16 put {@code session_state} on tokens itself. Keycloak 26 does not.
+ * MOSIP clients (and logout) still read that claim from the access token, the
+ * ID token, and userinfo, so init and {@code migrate.py} create a client scope
+ * named {@code session_state} and attach this mapper on Keycloak 17+.
+ *
+ * <p>Implements {@link OIDCAccessTokenMapper}, {@link OIDCIDTokenMapper}, and
+ * {@link UserInfoTokenMapper} so the same claim is copied to all three
+ * surfaces. The value is {@link UserSessionModel#getId()}. There is no
+ * admin-console config; the claim name is fixed as {@link #CLAIM_SESSION_STATE}.
+ *
+ * <p>{@code client_credentials} tokens often have no user session; then
+ * {@link #setClaim} skips the claim.
  */
 public class SessionStateMapper extends AbstractOIDCProtocolMapper
         implements OIDCAccessTokenMapper, OIDCIDTokenMapper, UserInfoTokenMapper {
 
     /**
-     * SPI id registered in {@code META-INF/services/org.keycloak.protocol.ProtocolMapper}.
-     * The init job looks up the mapper by this id when it builds the
-     * {@code session_state} client scope.
+     * SPI id in {@code META-INF/services/org.keycloak.protocol.ProtocolMapper}.
+     * Init looks up the mapper by this id when it builds the
+     * {@code session_state} client scope. Do not rename.
      */
     public static final String PROVIDER_ID = "oidc-session-state-mapper";
 
     /**
-     * Sets {@code session_state} to the current user-session id.
+     * Token claim name expected by MOSIP modules and by Keycloak 16 clients.
+     */
+    public static final String CLAIM_SESSION_STATE = "session_state";
+
+    /**
+     * Keycloak constructs the mapper through the protocol-mapper SPI. No
+     * instance fields.
+     */
+    public SessionStateMapper() {
+    }
+
+    /**
+     * Sets {@link #CLAIM_SESSION_STATE} to the current user-session id.
      *
-     * <p>Skips the claim when {@code userSession} is null, which happens for
-     * tokens that are not tied to a browser or service-account session.
-     * The mapper model has no config; the claim name is fixed.
+     * <p>Does nothing when {@code userSession} is {@code null} (tokens with no
+     * browser or service-account user session). {@code mappingModel} is ignored;
+     * the claim name is not configurable.
      *
      * @param token token being built (access token, ID token, or userinfo)
-     * @param mappingModel mapper configuration from the client scope; unused
-     * @param userSession session whose id becomes the claim value
-     * @param keycloakSession current session; unused
+     * @param mappingModel mapper row from the client scope; unused
+     * @param userSession session whose id becomes the claim, or {@code null}
+     * @param keycloakSession current Keycloak session; unused
      * @param clientSessionCtx client session context; unused
      */
     @Override
     protected void setClaim(IDToken token, ProtocolMapperModel mappingModel, UserSessionModel userSession,
                             KeycloakSession keycloakSession, ClientSessionContext clientSessionCtx) {
         if (userSession != null) {
-            token.setOtherClaims("session_state", userSession.getId());
+            token.setOtherClaims(CLAIM_SESSION_STATE, userSession.getId());
         }
     }
 
     /**
-     * SPI id stored on the protocol mapper.
+     * SPI id stored on the protocol mapper model.
      *
      * @return {@link #PROVIDER_ID}
      */
@@ -65,7 +85,7 @@ public class SessionStateMapper extends AbstractOIDCProtocolMapper
     }
 
     /**
-     * Label in the admin console mapper list.
+     * Label in the admin console mapper picker.
      *
      * @return {@code Session State}
      */
@@ -75,7 +95,8 @@ public class SessionStateMapper extends AbstractOIDCProtocolMapper
     }
 
     /**
-     * Category used by the admin console to group token mappers.
+     * Admin-console mapper category. {@link #TOKEN_MAPPER_CATEGORY} is inherited
+     * from {@link AbstractOIDCProtocolMapper}.
      *
      * @return {@link #TOKEN_MAPPER_CATEGORY}
      */
@@ -85,7 +106,7 @@ public class SessionStateMapper extends AbstractOIDCProtocolMapper
     }
 
     /**
-     * Help text shown next to the mapper in the admin console.
+     * Help text next to the mapper in the admin console.
      *
      * @return a short description of the {@code session_state} claim
      */
@@ -95,10 +116,10 @@ public class SessionStateMapper extends AbstractOIDCProtocolMapper
     }
 
     /**
-     * No configurable properties. The claim name and value are fixed in
-     * {@link #setClaim}.
+     * Configurable mapper properties. Empty because the claim name and value
+     * are fixed in {@link #setClaim}.
      *
-     * @return an empty list
+     * @return an empty list, never {@code null}
      */
     @Override
     public List<ProviderConfigProperty> getConfigProperties() {

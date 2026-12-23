@@ -1,10 +1,8 @@
 # helm/
 
-Parent: `../AGENTS.md`. One chart. This directory is not a chart.
+Parent: `../AGENTS.md`. Not a chart. Edit `keycloak-init/`.
 
 ```text
 helm/
-└── keycloak-init/AGENTS.md    # Job that runs the keycloak-init image
+└── keycloak-init/       # Job for keycloak-init image; CI lints helm/**
 ```
-
-Edit `keycloak-init/`. `helm/**` changes lint via `.github/workflows/chart-lint-publish.yml`.

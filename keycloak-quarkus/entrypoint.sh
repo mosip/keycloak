@@ -22,9 +22,9 @@ map KC_DB_PASSWORD KEYCLOAK_DATABASE_PASSWORD
 map KC_HTTP_PORT KEYCLOAK_HTTP_PORT
 map KC_HOSTNAME KEYCLOAK_HOSTNAME
 
-if [ -z "${KC_HOSTNAME:-}" ]; then
-  export KC_HOSTNAME_STRICT=false
-fi
+# Cluster must set KEYCLOAK_HOSTNAME / KC_HOSTNAME. Do not turn hostname-strict
+# off when it is missing (Host / X-Forwarded-Host would mint issuer and reset URLs).
+# Laptop Compose sets KC_HOSTNAME_STRICT=false itself.
 if [ "${KEYCLOAK_PROXY_ADDRESS_FORWARDING:-}" = "true" ] && [ -z "${KC_PROXY_HEADERS:-}" ]; then
   export KC_PROXY_HEADERS=xforwarded
 fi

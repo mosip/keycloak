@@ -124,16 +124,31 @@ class KeycloakSession:
             body = raise_error_from_response(raw, KeycloakGetError, expected_codes=[200])
             profile = body.json() if hasattr(body, 'json') else body
             names = set()
+            admin_only_edit = (
+                'partnerType', 'organizationName', 'phoneNumber', 'address',
+                'individual_id', 'rid', 'mobile',
+            )
             for attr in profile.get('attributes') or []:
-                if isinstance(attr, dict) and attr.get('name'):
-                    names.add(attr['name'])
-            for name in ('partnerType', 'organizationName', 'phoneNumber', 'address', 'individual_id', 'rid', 'mobile'):
+                if not isinstance(attr, dict) or not attr.get('name'):
+                    continue
+                names.add(attr['name'])
+                if attr['name'] in admin_only_edit:
+                    perms = attr.setdefault('permissions', {})
+                    perms['view'] = list(dict.fromkeys((perms.get('view') or []) + ['admin', 'user']))
+                    perms['edit'] = ['admin']
+                if attr['name'] == 'partnerType':
+                    attr.setdefault('annotations', {})['inputType'] = 'select'
+                    attr.setdefault('validations', {})['options'] = {'options': [
+                        'DEVICE_PROVIDER', 'FTM_PROVIDER', 'AUTH_PARTNER',
+                        'CREDENTIAL_PARTNER', 'ABIS_PARTNER', 'SDK_PARTNER',
+                    ]}
+            for name in admin_only_edit:
                 if name in names:
                     continue
                 entry = {
                     "name": name,
                     "displayName": "${profile.attributes.%s}" % name,
-                    "permissions": {"view": ["admin", "user"], "edit": ["admin", "user"]},
+                    "permissions": {"view": ["admin", "user"], "edit": ["admin"]},
                     "multivalued": False,
                 }
                 if name == 'partnerType':
