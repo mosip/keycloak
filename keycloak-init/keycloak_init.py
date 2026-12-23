@@ -93,6 +93,151 @@ class KeycloakSession:
                 self.keycloak_admin.update_realm(realm, payload)
         except:
             raise
+        self.ensure_user_profile(realm)
+        if self.server_major() >= 17:
+            self.ensure_session_state_scope(realm)
+
+    def server_major(self):
+        cached = getattr(self, '_server_major', None)
+        if cached is not None:
+            return cached
+        major = 0
+        try:
+            raw = self.keycloak_admin.connection.raw_get('admin/serverinfo')
+            if raw.status_code == 200:
+                version = str(raw.json().get('systemInfo', {}).get('version', '0'))
+                major = int(version.split('.')[0])
+        except Exception as e:
+            print('\tKeycloak version unknown: %s' % e)
+        self._server_major = major
+        return major
+
+    def ensure_user_profile(self, realm):
+        """Declare MOSIP attributes. Unknown attributes stay allowed, as on 16.1.1."""
+        self.keycloak_admin.realm_name = realm
+        url = 'admin/realms/{realm-name}/users/profile'.format(**{"realm-name": realm})
+        try:
+            raw = self.keycloak_admin.connection.raw_get(url)
+            if raw.status_code == 404 or (raw.status_code >= 400 and self.server_major() < 17):
+                print('\tUser profile API skipped for realm %s' % realm)
+                return
+            body = raise_error_from_response(raw, KeycloakGetError, expected_codes=[200])
+            profile = body.json() if hasattr(body, 'json') else body
+            names = set()
+            admin_only_edit = (
+                'partnerType', 'organizationName', 'phoneNumber', 'address',
+                'individual_id', 'rid', 'mobile',
+            )
+            for attr in profile.get('attributes') or []:
+                if not isinstance(attr, dict) or not attr.get('name'):
+                    continue
+                names.add(attr['name'])
+                if attr['name'] in admin_only_edit:
+                    perms = attr.setdefault('permissions', {})
+                    perms['view'] = list(dict.fromkeys((perms.get('view') or []) + ['admin', 'user']))
+                    perms['edit'] = ['admin']
+                if attr['name'] == 'partnerType':
+                    attr.setdefault('annotations', {})['inputType'] = 'select'
+                    attr.setdefault('validations', {})['options'] = {'options': [
+                        'DEVICE_PROVIDER', 'FTM_PROVIDER', 'AUTH_PARTNER',
+                        'CREDENTIAL_PARTNER', 'ABIS_PARTNER', 'SDK_PARTNER',
+                    ]}
+            for name in admin_only_edit:
+                if name in names:
+                    continue
+                entry = {
+                    "name": name,
+                    "displayName": "${profile.attributes.%s}" % name,
+                    "permissions": {"view": ["admin", "user"], "edit": ["admin"]},
+                    "multivalued": False,
+                }
+                if name == 'partnerType':
+                    entry["annotations"] = {"inputType": "select"}
+                    entry["validations"] = {"options": {"options": [
+                        "DEVICE_PROVIDER", "FTM_PROVIDER", "AUTH_PARTNER",
+                        "CREDENTIAL_PARTNER", "ABIS_PARTNER", "SDK_PARTNER",
+                    ]}}
+                profile.setdefault('attributes', []).append(entry)
+            profile['unmanagedAttributePolicy'] = 'ENABLED'
+            updated = self.keycloak_admin.connection.raw_put(url, data=json.dumps(profile))
+            if updated.status_code >= 400 and self.server_major() < 17:
+                print('\tUser profile update skipped for realm %s' % realm)
+                return
+            raise_error_from_response(updated, KeycloakGetError, expected_codes=[200, 204])
+            print('\tUser profile attributes declared for realm %s' % realm)
+        except Exception:
+            self.keycloak_admin.realm_name = 'master'
+            raise
+        finally:
+            self.keycloak_admin.realm_name = 'master'
+
+    def _client_scope_id(self, realm, name):
+        raw = self.keycloak_admin.connection.raw_get(
+            'admin/realms/{realm-name}/client-scopes'.format(**{"realm-name": realm}))
+        if raw.status_code != 200:
+            return None
+        for scope in raw.json():
+            if scope.get('name') == name:
+                return scope.get('id')
+        return None
+
+    def ensure_session_state_scope(self, realm):
+        """Restore the session_state claim Keycloak 26 stopped emitting."""
+        self.keycloak_admin.realm_name = realm
+        try:
+            scope_id = self._client_scope_id(realm, 'session_state')
+            if not scope_id:
+                payload = {
+                    "name": "session_state",
+                    "protocol": "openid-connect",
+                    "attributes": {
+                        "include.in.token.scope": "false",
+                        "display.on.consent.screen": "false",
+                    },
+                }
+                raw = self.keycloak_admin.connection.raw_post(
+                    'admin/realms/{realm-name}/client-scopes'.format(**{"realm-name": realm}),
+                    data=json.dumps(payload))
+                if raw.status_code == 409:
+                    scope_id = self._client_scope_id(realm, 'session_state')
+                else:
+                    raise_error_from_response(raw, KeycloakGetError, expected_codes=[201])
+                    scope_id = self._client_scope_id(realm, 'session_state')
+            mapper = {
+                "name": "session_state",
+                "protocol": "openid-connect",
+                "protocolMapper": "oidc-session-state-mapper",
+                "config": {
+                    "access.token.claim": "true",
+                    "id.token.claim": "true",
+                    "userinfo.token.claim": "true",
+                    "introspection.token.claim": "true",
+                },
+            }
+            raw = self.keycloak_admin.connection.raw_post(
+                'admin/realms/{realm-name}/client-scopes/{id}/protocol-mappers/models'.format(**{"realm-name": realm, "id": scope_id}),
+                data=json.dumps(mapper))
+            if raw.status_code != 409:
+                raise_error_from_response(raw, KeycloakGetError, expected_codes=[201])
+            raw = self.keycloak_admin.connection.raw_put(
+                'admin/realms/{realm-name}/default-default-client-scopes/{id}'.format(**{"realm-name": realm, "id": scope_id}),
+                data='{}')
+            if raw.status_code not in (204, 409):
+                raise_error_from_response(raw, KeycloakGetError, expected_codes=[204])
+        except Exception:
+            self.keycloak_admin.realm_name = 'master'
+            raise
+        finally:
+            self.keycloak_admin.realm_name = 'master'
+
+    def ensure_basic_scope(self, realm, client_name):
+        """Keycloak 26 puts sub on the basic client scope."""
+        try:
+            self.assign_client_scope(realm, client_name, 'basic')
+        except KeycloakError as e:
+            if getattr(e, 'response_code', None) not in (204, 409):
+                print('\t\tSkip basic scope for %s: %s' % (client_name, e))
+            self.keycloak_admin.realm_name = 'master'
 
     def create_flow_to_auth_flow(self, realm, flow_alias, add_flow_payload, space):
         self.keycloak_admin.realm_name = realm
@@ -133,6 +278,7 @@ class KeycloakSession:
             payload['config']['site.key']=site_key
             payload['config']['useRecaptchaNet']=use_recaptcha_net
 
+            # print(space, "Update config Payload : ", payload)
             # print(space, "Update config Payload : ", payload)
             print(space, "Update config Payload : ")
             GET_URL = 'admin/realms/{realm-name}/authentication/flows/{flow_alias}/executions'
@@ -844,6 +990,8 @@ def main():
                     if cid is not None and client_data is not None:
                         ks.keycloak_admin.update_client(cid,client_data)
                         print("\t\t\t'authenticationFlowBindingOverrides' successfully updated for client '%s' "% client['name'])
+
+                ks.ensure_basic_scope(realm, client['name'])
 
 
             users = []

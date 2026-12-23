@@ -25,14 +25,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - SERVICE_LOCATION: 'keycloak-jboss'
-            SERVICE_NAME: 'mosip-jboss-keycloak'
-            PLATFORMS: "linux/amd64"
           - SERVICE_LOCATION: 'keycloak-init'
             SERVICE_NAME: 'keycloak-init'
-            PLATFORMS: "linux/amd64"
-          - SERVICE_LOCATION: 'keycloak-artemis'
-            SERVICE_NAME: 'mosip-artemis-keycloak'
             PLATFORMS: "linux/amd64"
       fail-fast: false
     name: ${{ matrix.SERVICE_NAME }}
@@ -48,3 +42,44 @@ jobs:
       ACTOR_DOCKER_HUB: ${{ secrets.ACTOR_DOCKER_HUB }}
       RELEASE_DOCKER_HUB: ${{ secrets.RELEASE_DOCKER_HUB }}
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_DEVOPS }}
+
+  # kattu builds with the service directory as the Docker context. This image
+  # copies keycloak-providers, so the context has to be the repo root.
+  build-keycloak-26:
+    runs-on: ubuntu-latest
+    name: mosip-keycloak-26
+    steps:
+      - uses: actions/checkout@v3
+      - name: Build check for Docker label
+        run: |
+          for layer in ARG\\s+SOURCE ARG\\s+COMMIT_HASH ARG\\s+COMMIT_ID ARG\\s+BUILD_TIME LABEL\\s+source=\\$\\{SOURCE\\} LABEL\\s+commit_hash=\\$\\{COMMIT_HASH\\} LABEL\\s+commit_id=\\$\\{COMMIT_ID\\} LABEL\\s+build_time=\\$\\{BUILD_TIME\\}; do
+            layer_count=$( grep -Ev '^$' keycloak-quarkus/Dockerfile | grep -Ec "$layer" || true);
+            if [[ $layer_count -ne 1 ]]; then
+              echo "Docker layer not found; EXITING";
+              exit 1;
+            fi
+          done
+      - name: Build Docker image
+        run: |
+          BUILD_TIME=$(date +'%Y-%m-%d-%H-%M-%S')
+          docker build -f keycloak-quarkus/Dockerfile \
+            --build-arg SOURCE=mosip \
+            --build-arg COMMIT_HASH=$(git rev-parse HEAD) \
+            --build-arg COMMIT_ID=$(git rev-parse --short HEAD) \
+            --build-arg BUILD_TIME=$BUILD_TIME \
+            -t mosip-keycloak-26 .
+      - name: Log into registry
+        if: github.event_name != 'pull_request'
+        run: echo "${{ secrets.RELEASE_DOCKER_HUB }}" | docker login -u ${{ secrets.ACTOR_DOCKER_HUB }} --password-stdin
+      - name: Push Docker image
+        if: github.event_name != 'pull_request'
+        run: |
+          BRANCH_NAME=$(echo ${{ github.ref }} | sed -e 's,.*/\(.*\),\1,')
+          if [[ "$BRANCH_NAME" == master ]]; then
+            VERSION=latest
+          else
+            VERSION=$BRANCH_NAME
+          fi
+          IMAGE_ID=$(echo "${{ secrets.DEV_NAMESPACE_DOCKER_HUB }}/mosip-keycloak-26" | tr '[:upper:]' '[:lower:]')
+          docker tag mosip-keycloak-26 "$IMAGE_ID:$VERSION"
+          docker push "$IMAGE_ID:$VERSION"

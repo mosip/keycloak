@@ -1,4 +1,6 @@
 *.class
+__pycache__/
+*.py[cod]
 .mtj.tmp/
 *.war
 *.ear
@@ -29,4 +31,6 @@ test.txt
 /.recommenders/
 **/*.iml
 .vscode
+# 16 dumps, realm JSON, encrypted backups, and other local IAM data.
+/local-dev-setup/.local/
 authentication-demo-ui/keys/
